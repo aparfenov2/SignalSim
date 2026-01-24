@@ -375,6 +375,7 @@ GLONASS_ALMANAC GetAlmanacFromEphemeris(PGLONASS_EPHEMERIS Eph, int day, int lea
 	c20 = -PZ90_C20 * 1.5 * PZ90_AE2 / (p * p);
 	t *= (1 + c20 * INCLINATION_FACTOR);	// correction to orbital period
 	Alm.dt = t - 43200;
+	Alm.dt_dot = 0;
 	Alm.ecc = (a > p) ? sqrt(1 - p / a) : 0.0;
 	if (Alm.t >= t)	// seccond ascending node
 	{
