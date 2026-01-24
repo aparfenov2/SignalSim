@@ -186,6 +186,7 @@
     <ClCompile Include="..\src\JsonInterpreter.cpp" />
     <ClCompile Include="..\src\JsonParser.cpp" />
     <ClCompile Include="..\src\LNavBit.cpp" />
+    <ClCompile Include="..\src\MessageOutput.cpp" />
     <ClCompile Include="..\src\NavBit.cpp" />
     <ClCompile Include="..\src\NavData.cpp" />
     <ClCompile Include="..\src\PilotBit.cpp" />
