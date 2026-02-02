@@ -24,7 +24,7 @@ public:
     static constexpr double TRIG_LUT_SCALE = TRIG_LUT_SIZE / PI2;
     static constexpr int TRIG_LUT_SHIFT = 32 - TRIG_LUT_DEPTH;
     
-private:
+public:
     // Static lookup tables
     static double sin_lut[TRIG_LUT_SIZE + TRIG_LUT_SIZE / 4];
 //    static double cos_lut[TRIG_LUT_SIZE];

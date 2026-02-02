@@ -11,6 +11,8 @@
 
 #include "SatIfSignal.h"
 #include "FastMath.h"
+#include <string>
+#include <sstream>
 
 CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSystem, int SatSignalIndex, unsigned char SatId) : SampleNumber(MsSampleNumber), IfFreq(SatIfFreq), System(SatSystem), SignalIndex(SatSignalIndex), Svid((int)SatId)
 {
@@ -25,6 +27,30 @@ CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSyst
 		DataLength = PrnSequence->Attribute->DataPeriod * PrnSequence->Attribute->ChipRate;
 		PilotLength = PrnSequence->Attribute->PilotPeriod * PrnSequence->Attribute->ChipRate;
 	}
+	std::stringstream fnss;
+	fnss << "dump_" << Svid << ".bin";
+	dbgf.open(fnss.str(), std::ios::out | std::ios::binary);
+
+	int32_t dbgv = 0xC0DE0006;
+	dbgf.write((char*)&dbgv, sizeof(dbgv));
+	dbgv = sizeof(int);
+	dbgf.write((char*)&dbgv, sizeof(dbgv));
+	dbgv = sizeof(double);
+	dbgf.write((char*)&dbgv, sizeof(dbgv));
+	dbgf.write((char*)&DataLength, sizeof(DataLength));
+	dbgf.write((char*)&PilotLength, sizeof(PilotLength));
+	dbgf.write((char*)&SampleNumber, sizeof(SampleNumber));
+	dbgf.write((char*)&PrnSequence->Attribute->Attribute, sizeof(PrnSequence->Attribute->Attribute));
+	dbgf.write((char*)&PrnSequence->PilotPrn, sizeof(PrnSequence->PilotPrn));
+
+	for (int i = 0; i < DataLength; i++) {
+		dbgf.write((char*)&PrnSequence->DataPrn[i], sizeof(PrnSequence->DataPrn[i]));
+	}
+	if (PrnSequence->PilotPrn) {
+		for (int i = 0; i < PilotLength; i++) {
+			dbgf.write((char*)&PrnSequence->PilotPrn[i], sizeof(PrnSequence->PilotPrn[i]));
+		}
+	}
 }
 
 CSatIfSignal::~CSatIfSignal()
@@ -33,6 +59,7 @@ CSatIfSignal::~CSatIfSignal()
 	SampleArray = NULL;
 	delete PrnSequence;
 	PrnSequence = NULL;
+	dbgf.close();
 }
 
 void CSatIfSignal::InitState(GNSS_TIME CurTime, PSATELLITE_PARAM pSatParam, NavBit* pNavData)
@@ -83,11 +110,33 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
 	CurChip = (StartTransmitTime.MilliSeconds % CodeAttribute->PilotPeriod + StartTransmitTime.SubMilliSeconds) * CodeAttribute->ChipRate;
 	StartTransmitTime = EndTransmitTime;
 
+// logging
+	int32_t dbgv = 0xC0DE0007;
+	dbgf.write((char *)&dbgv, sizeof(dbgv));
+	dbgf.write((char*)&SignalTime, sizeof(SignalTime));
+	dbgf.write((char*)&DataSignal, sizeof(DataSignal));
+	dbgf.write((char*)&PilotSignal, sizeof(PilotSignal));
+	dbgf.write((char*)&Amp, sizeof(Amp));
+	dbgf.write((char*)&CodeStep, sizeof(CodeStep));
+	dbgf.write((char*)&IntPhaseStep, sizeof(IntPhaseStep));
+
 	FastMath::InitializeLUT();
 	for (i = 0; i < SampleNumber; i ++)
 	{
-//		SampleArray[i] = GetPrnValue(CurChip, CodeStep) * GetRotateValue(CurPhase, PhaseStep) * Amp;
-		SampleArray[i] = GetPrnValue(CurChip, CodeStep) * GetRotateValue(CurIntPhase, IntPhaseStep) * Amp;
+// logging
+		dbgv = 0xC0DE0008;
+		dbgf.write((char*)&dbgv, sizeof(dbgv));
+		dbgf.write((char*)&i, sizeof(i));
+		//		SampleArray[i] = GetPrnValue(CurChip, CodeStep) * GetRotateValue(CurPhase, PhaseStep) * Amp;
+
+		dbgf.write((char*)&CurChip, sizeof(CurChip));
+		auto prn = GetPrnValue(CurChip, CodeStep);
+		dbgf.write((char*)&prn, sizeof(prn));
+		dbgf.write((char*)&CurIntPhase, sizeof(CurIntPhase));
+		auto rot = GetRotateValue(CurIntPhase, IntPhaseStep);
+		dbgf.write((char*)&rot, sizeof(rot));
+		SampleArray[i] = prn * rot * Amp;
+		dbgf.write((char*)&SampleArray[i], sizeof(SampleArray[i]));
 	}
 }
 
@@ -122,11 +171,16 @@ complex_number CSatIfSignal::GetPrnValue(double& CurChip, double CodeStep)
 	if (IsBoc && (ChipCount & 1))	// second half of BOC code
 		PrnValue *= -1;
 	CurChip += CodeStep;
+	int32_t dbgv = (((int)CurChip) % DataLength) < DataChip;
+	dbgf.write((char*)&dbgv, sizeof(dbgv));
 	// check whether go beyond next code period (pilot code period multiple of data code period, so only check data period)
 	if ((((int)CurChip) % DataLength) < DataChip)
 	{
 		SignalTime.MilliSeconds += PrnSequence->Attribute->DataPeriod;
 		SatelliteSignal.GetSatelliteSignal(SignalTime, DataSignal, PilotSignal);
+		dbgf.write((char*)&SignalTime, sizeof(SignalTime));
+		dbgf.write((char*)&DataSignal, sizeof(DataSignal));
+		dbgf.write((char*)&PilotSignal, sizeof(PilotSignal));
 	}
 	return PrnValue;
 }
