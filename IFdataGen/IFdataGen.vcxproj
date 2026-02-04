@@ -118,6 +118,10 @@
       <Profile>true</Profile>
     </Link>
     <CudaCompile />
+    <CudaCompile>
+      <CodeGeneration>compute_120,sm_120</CodeGeneration>
+      <AdditionalOptions>--default-stream per-thread %(AdditionalOptions)</AdditionalOptions>
+    </CudaCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
