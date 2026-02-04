@@ -10,8 +10,6 @@
 #include "PrnGenerate.h"
 #include "NavBit.h"
 #include "SatelliteSignal.h"
-#include <iostream>
-#include <fstream>
 
 class CSatIfSignal
 {
@@ -36,9 +34,8 @@ private:
 	GNSS_TIME StartTransmitTime, EndTransmitTime, SignalTime;
 	complex_number DataSignal, PilotSignal;
 
+	complex_number GetPrnValue(double &CurChip, double CodeStep);
 	complex_number GetRotateValue(double & CurPhase, double PhaseStep);
 	complex_number GetRotateValue(unsigned int & CurPhase, int PhaseStep);
 	void GenerateSamplesVectorized(int SampleCount, double& CurChip, double CodeStep, double& CurPhase, double PhaseStep, double Amp);
-
-	std::ofstream dbgf;
 };

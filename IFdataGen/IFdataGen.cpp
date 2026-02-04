@@ -12,6 +12,11 @@
 #endif
 
 #include "SignalSim.h"
+#include "FastMath.h"
+
+#include <cuda_runtime.h>
+#include <gnss_cuda_validator.cuh>
+
 
 #define TOTAL_GPS_SAT 32
 #define TOTAL_BDS_SAT 63
@@ -116,7 +121,19 @@ int main(int argc, char* argv[])
 	if (!ParseCommandLineArgs(argc, argv, Arguments))
 		return 1;
 
-	
+	int device_count = 0;
+	cudaError_t err = cudaGetDeviceCount(&device_count);
+	if (err != cudaSuccess) {
+		printf("CUDA error: %s\n", cudaGetErrorString(err));
+	}
+	if (device_count <= 0) {
+		std::cerr << "No CUDA devices found!\n";
+		return 1;
+	}
+
+	FastMath::InitializeLUT();
+	InitializeGpuLut(); // From your validator
+
 	printf("\n================================================================================\n");
 	printf("                          IF SIGNAL GENERATION \n");
 	printf("================================================================================\n");
