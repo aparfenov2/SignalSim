@@ -12,7 +12,7 @@
 #include "SatIfSignal.h"
 #include "FastMath.h"
 #include <string>
-#include <sstream>
+#include <iostream>
 #include <vector>
 #include <cuda_runtime.h>
 #include <gnss_cuda_validator.cuh>
@@ -30,30 +30,6 @@ CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSyst
 		DataLength = PrnSequence->Attribute->DataPeriod * PrnSequence->Attribute->ChipRate;
 		PilotLength = PrnSequence->Attribute->PilotPeriod * PrnSequence->Attribute->ChipRate;
 	}
-	std::stringstream fnss;
-	fnss << "dump_" << Svid << ".bin";
-	dbgf.open(fnss.str(), std::ios::out | std::ios::binary);
-
-	int32_t dbgv = 0xC0DE0006;
-	dbgf.write((char*)&dbgv, sizeof(dbgv));
-	dbgv = sizeof(int);
-	dbgf.write((char*)&dbgv, sizeof(dbgv));
-	dbgv = sizeof(double);
-	dbgf.write((char*)&dbgv, sizeof(dbgv));
-	dbgf.write((char*)&DataLength, sizeof(DataLength));
-	dbgf.write((char*)&PilotLength, sizeof(PilotLength));
-	dbgf.write((char*)&SampleNumber, sizeof(SampleNumber));
-	dbgf.write((char*)&PrnSequence->Attribute->Attribute, sizeof(PrnSequence->Attribute->Attribute));
-	dbgf.write((char*)&PrnSequence->PilotPrn, sizeof(PrnSequence->PilotPrn));
-
-	for (int i = 0; i < DataLength; i++) {
-		dbgf.write((char*)&PrnSequence->DataPrn[i], sizeof(PrnSequence->DataPrn[i]));
-	}
-	if (PrnSequence->PilotPrn) {
-		for (int i = 0; i < PilotLength; i++) {
-			dbgf.write((char*)&PrnSequence->PilotPrn[i], sizeof(PrnSequence->PilotPrn[i]));
-		}
-	}
 }
 
 CSatIfSignal::~CSatIfSignal()
@@ -62,7 +38,6 @@ CSatIfSignal::~CSatIfSignal()
 	SampleArray = NULL;
 	delete PrnSequence;
 	PrnSequence = NULL;
-	dbgf.close();
 }
 
 void CSatIfSignal::InitState(GNSS_TIME CurTime, PSATELLITE_PARAM pSatParam, NavBit* pNavData)
@@ -113,23 +88,6 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
 	CurChip = (StartTransmitTime.MilliSeconds % CodeAttribute->PilotPeriod + StartTransmitTime.SubMilliSeconds) * CodeAttribute->ChipRate;
 	StartTransmitTime = EndTransmitTime;
 
-// logging
-	int32_t dbgv = 0xC0DE0007;
-	dbgf.write((char *)&dbgv, sizeof(dbgv));
-	dbgf.write((char*)&SignalTime, sizeof(SignalTime));
-	dbgf.write((char*)&DataSignal, sizeof(DataSignal));
-	dbgf.write((char*)&PilotSignal, sizeof(PilotSignal));
-	dbgf.write((char*)&Amp, sizeof(Amp));
-	dbgf.write((char*)&CodeStep, sizeof(CodeStep));
-	dbgf.write((char*)&IntPhaseStep, sizeof(IntPhaseStep));
-
-    // --- Prepare for GPU offload ---
-    static bool gpu_lut_initialized = false;
-    if (!gpu_lut_initialized) {
-        InitializeGpuLut(); // From your validator
-        gpu_lut_initialized = true;
-    }
-
     // Extract PRN arrays
     std::vector<int> h_data_prn(PrnSequence->DataPrn, PrnSequence->DataPrn + DataLength);
     std::vector<int> h_pilot_prn;
@@ -157,20 +115,15 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
     cudaMalloc(&d_output_full, SampleNumber * sizeof(complex_number_dev));
 
     // Process each segment on GPU
-    complex_number current_data_signal = DataSignal;
-    complex_number current_pilot_signal = PilotSignal;
-
     for (size_t seg = 0; seg < segment_starts.size() - 1; ++seg) {
         int start_idx = segment_starts[seg];
         int end_idx = segment_starts[seg + 1];
         int seg_len = end_idx - start_idx;
 
         if (start_idx > 0) {
-            // Simulate signal update at boundary (as in original)
-            GNSS_TIME new_time = SignalTime;
-            new_time.MilliSeconds += CodeAttribute->DataPeriod;
-            SatelliteSignal.GetSatelliteSignal(new_time, current_data_signal, current_pilot_signal);
-        }
+            SignalTime.MilliSeconds += CodeAttribute->DataPeriod;
+            SatelliteSignal.GetSatelliteSignal(SignalTime, DataSignal, PilotSignal);
+		}
 
         double seg_start_chip = CurChip + start_idx * CodeStep;
         unsigned int seg_start_phase = CurIntPhase + start_idx * IntPhaseStep;
@@ -182,8 +135,8 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
             CodeStep,
             seg_start_phase,
             IntPhaseStep,
-            current_data_signal,
-            current_pilot_signal,
+            DataSignal,
+            PilotSignal,
             DataLength,
             PilotLength,
             CodeAttribute->Attribute,
@@ -208,39 +161,9 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
         SampleArray[i].real = h_output[i].real;
         SampleArray[i].imag = h_output[i].imag;
     }
-
-    // --- REPLAY LOGGING LOOP (identical to original) ---
-    // We must log EXACTLY as original: same CurChip, CurIntPhase evolution
-    double LogCurChip = CurChip;
-    unsigned int LogCurIntPhase = CurIntPhase;
-
-    for (i = 0; i < SampleNumber; i++) {
-		dbgv = 0xC0DE0008;
-		dbgf.write((char*)&dbgv, sizeof(dbgv));
-		dbgf.write((char*)&i, sizeof(i));
-        dbgf.write((char*)&LogCurChip, sizeof(LogCurChip));
-
-        // Recompute PRN value JUST FOR LOGGING (not used in output!)
-        auto prn_log = GetPrnValueForLogging(LogCurChip, CodeStep, DataLength, PilotLength);
-        dbgf.write((char*)&prn_log, sizeof(prn_log));
-
-        dbgf.write((char*)&LogCurIntPhase, sizeof(LogCurIntPhase));
-        auto rot_log = FastMath::FastRotate((LogCurIntPhase / 4294967296.0) * PI2);
-        dbgf.write((char*)&rot_log, sizeof(rot_log));
-
-        // Final sample is from GPU, but we log it anyway
-        dbgf.write((char*)&SampleArray[i], sizeof(SampleArray[i]));
-
-        // Update logging state
-        LogCurChip += CodeStep;
-        LogCurIntPhase += IntPhaseStep;
-	}
 }
 
-
-// ------------- Helper ------------------
-
-complex_number CSatIfSignal::GetPrnValueForLogging(double CurChip, double CodeStep, int DataLength, int PilotLength)
+complex_number CSatIfSignal::GetPrnValue(double& CurChip, double CodeStep)
 {
 	int ChipCount = (int)CurChip;
 	int DataChip, PilotChip;
@@ -271,16 +194,11 @@ complex_number CSatIfSignal::GetPrnValueForLogging(double CurChip, double CodeSt
 	if (IsBoc && (ChipCount & 1))	// second half of BOC code
 		PrnValue *= -1;
 	CurChip += CodeStep;
-	int32_t dbgv = (((int)CurChip) % DataLength) < DataChip;
-	dbgf.write((char*)&dbgv, sizeof(dbgv));
 	// check whether go beyond next code period (pilot code period multiple of data code period, so only check data period)
 	if ((((int)CurChip) % DataLength) < DataChip)
 	{
-		//SignalTime.MilliSeconds += PrnSequence->Attribute->DataPeriod;
-		//SatelliteSignal.GetSatelliteSignal(SignalTime, DataSignal, PilotSignal);
-		dbgf.write((char*)&SignalTime, sizeof(SignalTime));
-		dbgf.write((char*)&DataSignal, sizeof(DataSignal));
-		dbgf.write((char*)&PilotSignal, sizeof(PilotSignal));
+		SignalTime.MilliSeconds += PrnSequence->Attribute->DataPeriod;
+		SatelliteSignal.GetSatelliteSignal(SignalTime, DataSignal, PilotSignal);
 	}
 	return PrnValue;
 }
