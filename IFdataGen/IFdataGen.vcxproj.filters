@@ -108,6 +108,9 @@
     <ClInclude Include="..\inc\FastMath.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="..\inc\gnss_cuda_validator.cuh">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\src\GNavBit.cpp">
@@ -205,5 +208,10 @@
     <None Include="..\src\MemoryCode.dat">
       <Filter>Source Files</Filter>
     </None>
+  </ItemGroup>
+  <ItemGroup>
+    <CudaCompile Include="..\src\gnss_cuda_validator.cu">
+      <Filter>Source Files</Filter>
+    </CudaCompile>
   </ItemGroup>
 </Project>

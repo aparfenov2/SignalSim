@@ -11,8 +11,13 @@
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <LocalDebuggerCommandArguments>--config GLO_G1_only_maxim.json --output glo_g1.1.bin</LocalDebuggerCommandArguments>
+    <LocalDebuggerCommandArguments>--config GLO_G1_only.json --output glo_g1.1.bin</LocalDebuggerCommandArguments>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
     <LocalDebuggerWorkingDirectory>D:\tasks\imu-accel\try-signalsim\SignalSim\IFdataGen\x64\Debug\</LocalDebuggerWorkingDirectory>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <LocalDebuggerCommandArguments>--config GLO_G1_only.json --output glo_g1.1.bin</LocalDebuggerCommandArguments>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+    <LocalDebuggerWorkingDirectory>D:\tasks\imu-accel\try-signalsim\SignalSim\IFdataGen\x64\Release\</LocalDebuggerWorkingDirectory>
   </PropertyGroup>
 </Project>

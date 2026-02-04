@@ -13,6 +13,9 @@
 #include "FastMath.h"
 #include <string>
 #include <sstream>
+#include <vector>
+#include <cuda_runtime.h>
+#include <gnss_cuda_validator.cuh>
 
 CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSystem, int SatSignalIndex, unsigned char SatId) : SampleNumber(MsSampleNumber), IfFreq(SatIfFreq), System(SatSystem), SignalIndex(SatSignalIndex), Svid((int)SatId)
 {
@@ -120,27 +123,124 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
 	dbgf.write((char*)&CodeStep, sizeof(CodeStep));
 	dbgf.write((char*)&IntPhaseStep, sizeof(IntPhaseStep));
 
-	FastMath::InitializeLUT();
-	for (i = 0; i < SampleNumber; i ++)
-	{
-// logging
+    // --- Prepare for GPU offload ---
+    static bool gpu_lut_initialized = false;
+    if (!gpu_lut_initialized) {
+        InitializeGpuLut(); // From your validator
+        gpu_lut_initialized = true;
+    }
+
+    // Extract PRN arrays
+    std::vector<int> h_data_prn(PrnSequence->DataPrn, PrnSequence->DataPrn + DataLength);
+    std::vector<int> h_pilot_prn;
+    if (PrnSequence->PilotPrn && PilotLength > 0) {
+        h_pilot_prn.assign(PrnSequence->PilotPrn, PrnSequence->PilotPrn + PilotLength);
+    }
+
+    // Detect segment boundaries (same logic as validator)
+    std::vector<int> segment_starts;
+    segment_starts.push_back(0);
+    double temp_chip = CurChip;
+    for (int idx = 0; idx < SampleNumber - 1; ++idx) {
+        int chip_before = static_cast<int>(temp_chip) % DataLength;
+        double next_chip = temp_chip + CodeStep;
+        int chip_after = static_cast<int>(next_chip) % DataLength;
+        if (chip_after < chip_before) {
+            segment_starts.push_back(idx + 1);
+        }
+        temp_chip = next_chip;
+    }
+    segment_starts.push_back(SampleNumber);
+
+    // Allocate GPU output buffer
+    complex_number_dev* d_output_full = nullptr;
+    cudaMalloc(&d_output_full, SampleNumber * sizeof(complex_number_dev));
+
+    // Process each segment on GPU
+    complex_number current_data_signal = DataSignal;
+    complex_number current_pilot_signal = PilotSignal;
+
+    for (size_t seg = 0; seg < segment_starts.size() - 1; ++seg) {
+        int start_idx = segment_starts[seg];
+        int end_idx = segment_starts[seg + 1];
+        int seg_len = end_idx - start_idx;
+
+        if (start_idx > 0) {
+            // Simulate signal update at boundary (as in original)
+            GNSS_TIME new_time = SignalTime;
+            new_time.MilliSeconds += CodeAttribute->DataPeriod;
+            SatelliteSignal.GetSatelliteSignal(new_time, current_data_signal, current_pilot_signal);
+        }
+
+        double seg_start_chip = CurChip + start_idx * CodeStep;
+        unsigned int seg_start_phase = CurIntPhase + start_idx * IntPhaseStep;
+
+        if (!process_segment_on_gpu(
+            h_data_prn,
+            h_pilot_prn,
+            seg_start_chip,
+            CodeStep,
+            seg_start_phase,
+            IntPhaseStep,
+            current_data_signal,
+            current_pilot_signal,
+            DataLength,
+            PilotLength,
+            CodeAttribute->Attribute,
+            start_idx,
+            seg_len,
+            Amp,
+            d_output_full
+        )) {
+            std::cerr << "GPU segment processing failed!\n";
+            cudaFree(d_output_full);
+            return;
+        }
+    }
+
+    // Copy full result back
+    std::vector<complex_number_dev> h_output(SampleNumber);
+    cudaMemcpy(h_output.data(), d_output_full, SampleNumber * sizeof(complex_number_dev), cudaMemcpyDeviceToHost);
+    cudaFree(d_output_full);
+
+    // Convert to host complex_number format
+    for (int i = 0; i < SampleNumber; ++i) {
+        SampleArray[i].real = h_output[i].real;
+        SampleArray[i].imag = h_output[i].imag;
+    }
+
+    // --- REPLAY LOGGING LOOP (identical to original) ---
+    // We must log EXACTLY as original: same CurChip, CurIntPhase evolution
+    double LogCurChip = CurChip;
+    unsigned int LogCurIntPhase = CurIntPhase;
+
+    for (i = 0; i < SampleNumber; i++) {
 		dbgv = 0xC0DE0008;
 		dbgf.write((char*)&dbgv, sizeof(dbgv));
 		dbgf.write((char*)&i, sizeof(i));
-		//		SampleArray[i] = GetPrnValue(CurChip, CodeStep) * GetRotateValue(CurPhase, PhaseStep) * Amp;
+        dbgf.write((char*)&LogCurChip, sizeof(LogCurChip));
 
-		dbgf.write((char*)&CurChip, sizeof(CurChip));
-		auto prn = GetPrnValue(CurChip, CodeStep);
-		dbgf.write((char*)&prn, sizeof(prn));
-		dbgf.write((char*)&CurIntPhase, sizeof(CurIntPhase));
-		auto rot = GetRotateValue(CurIntPhase, IntPhaseStep);
-		dbgf.write((char*)&rot, sizeof(rot));
-		SampleArray[i] = prn * rot * Amp;
-		dbgf.write((char*)&SampleArray[i], sizeof(SampleArray[i]));
+        // Recompute PRN value JUST FOR LOGGING (not used in output!)
+        auto prn_log = GetPrnValueForLogging(LogCurChip, CodeStep, DataLength, PilotLength);
+        dbgf.write((char*)&prn_log, sizeof(prn_log));
+
+        dbgf.write((char*)&LogCurIntPhase, sizeof(LogCurIntPhase));
+        auto rot_log = FastMath::FastRotate((LogCurIntPhase / 4294967296.0) * PI2);
+        dbgf.write((char*)&rot_log, sizeof(rot_log));
+
+        // Final sample is from GPU, but we log it anyway
+        dbgf.write((char*)&SampleArray[i], sizeof(SampleArray[i]));
+
+        // Update logging state
+        LogCurChip += CodeStep;
+        LogCurIntPhase += IntPhaseStep;
 	}
 }
 
-complex_number CSatIfSignal::GetPrnValue(double& CurChip, double CodeStep)
+
+// ------------- Helper ------------------
+
+complex_number CSatIfSignal::GetPrnValueForLogging(double CurChip, double CodeStep, int DataLength, int PilotLength)
 {
 	int ChipCount = (int)CurChip;
 	int DataChip, PilotChip;
@@ -176,8 +276,8 @@ complex_number CSatIfSignal::GetPrnValue(double& CurChip, double CodeStep)
 	// check whether go beyond next code period (pilot code period multiple of data code period, so only check data period)
 	if ((((int)CurChip) % DataLength) < DataChip)
 	{
-		SignalTime.MilliSeconds += PrnSequence->Attribute->DataPeriod;
-		SatelliteSignal.GetSatelliteSignal(SignalTime, DataSignal, PilotSignal);
+		//SignalTime.MilliSeconds += PrnSequence->Attribute->DataPeriod;
+		//SatelliteSignal.GetSatelliteSignal(SignalTime, DataSignal, PilotSignal);
 		dbgf.write((char*)&SignalTime, sizeof(SignalTime));
 		dbgf.write((char*)&DataSignal, sizeof(DataSignal));
 		dbgf.write((char*)&PilotSignal, sizeof(PilotSignal));

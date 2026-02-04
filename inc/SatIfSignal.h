@@ -37,6 +37,7 @@ private:
 	complex_number DataSignal, PilotSignal;
 
 	complex_number GetPrnValue(double &CurChip, double CodeStep);
+	complex_number GetPrnValueForLogging(double CurChip, double CodeStep, int DataLength, int PilotLength);
 	complex_number GetRotateValue(double & CurPhase, double PhaseStep);
 	complex_number GetRotateValue(unsigned int & CurPhase, int PhaseStep);
 	void GenerateSamplesVectorized(int SampleCount, double& CurChip, double CodeStep, double& CurPhase, double PhaseStep, double Amp);
