@@ -205,19 +205,51 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
 	StartTransmitTime = EndTransmitTime;
 
     // Detect segment boundaries (same logic as validator)
-    std::vector<int> segment_starts;
-    segment_starts.push_back(0);
-    double temp_chip = CurChip;
-    for (int idx = 0; idx < SampleNumber - 1; ++idx) {
-        int chip_before = static_cast<int>(temp_chip) % DataLength;
-        double next_chip = temp_chip + CodeStep;
-        int chip_after = static_cast<int>(next_chip) % DataLength;
-        if (chip_after < chip_before) {
-            segment_starts.push_back(idx + 1);
-        }
-        temp_chip = next_chip;
-    }
-    segment_starts.push_back(SampleNumber);
+    //std::vector<int> segment_starts;
+    //segment_starts.push_back(0);
+    //double temp_chip = CurChip;
+    //for (int idx = 0; idx < SampleNumber - 1; ++idx) {
+    //    int chip_before = static_cast<int>(temp_chip) % DataLength;
+    //    double next_chip = temp_chip + CodeStep;
+    //    int chip_after = static_cast<int>(next_chip) % DataLength;
+    //    if (chip_after < chip_before) {
+    //        segment_starts.push_back(idx + 1);
+    //    }
+    //    temp_chip = next_chip;
+    //}
+    //segment_starts.push_back(SampleNumber);
+
+	std::vector<int> segment_starts;
+	segment_starts.push_back(0);
+
+	int current_idx = 0;
+
+	while (current_idx < SampleNumber) {
+		double current_chip = CurChip + static_cast<double>(current_idx) * CodeStep;
+
+		// Remaining in the current period[0, DataLength)
+		double remainder = std::fmod(current_chip, static_cast<double>(DataLength));
+		if (remainder < 0) remainder += DataLength;
+
+		// Distance to next border
+		double to_boundary = static_cast<double>(DataLength) - remainder;
+
+		// How many samples before intersection?
+		double exact_steps = to_boundary / CodeStep;
+		int steps = static_cast<int>(std::ceil(exact_steps - 1e-12)); // epsilon against FP
+
+		if (steps <= 0) steps = 1;
+
+		int next_idx = current_idx + steps;
+		if (next_idx >= SampleNumber) break;
+
+		segment_starts.push_back(next_idx);
+		current_idx = next_idx;
+	}
+
+	if (segment_starts.back() != SampleNumber) {
+		segment_starts.push_back(SampleNumber);
+	}
 
     // Process each segment on GPU
     for (size_t seg = 0; seg < segment_starts.size() - 1; ++seg) {
