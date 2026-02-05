@@ -9,25 +9,27 @@
 #if !defined (__COMPLEX_NUMBER_H__)
 #define __COMPLEX_NUMBER_H__
 
-class complex_number
+#include <cuda_runtime.h>
+
+class __align__(16) complex_number
 {
 public:
 	double real;
 	double imag;
 
-	complex_number() { real = imag = 0.; };
-	complex_number(double real_part, double imag_part);
-	complex_number operator + (const complex_number data) const;
-	void operator += (const complex_number data);
-	complex_number operator - (const complex_number data) const;
-	void operator -= (const complex_number data);
-	complex_number operator * (const complex_number data) const;
-	void operator *= (const complex_number data);
-	complex_number operator * (const double data);
-	void operator *= (const double data);
-	complex_number operator -() const { return complex_number(-real, -imag); };
-	double abs();
-	complex_number conj();
+	__host__ __device__ complex_number() { real = imag = 0.; };
+	__host__ __device__ complex_number(double real_part, double imag_part);
+	__host__ __device__ complex_number operator + (const complex_number data) const;
+	__host__ __device__ void operator += (const complex_number data);
+	__host__ __device__ complex_number operator - (const complex_number data) const;
+	__host__ __device__ void operator -= (const complex_number data);
+	__host__ __device__ complex_number operator * (const complex_number data) const;
+	__host__ __device__ void operator *= (const complex_number data);
+	__host__ __device__ complex_number operator * (const double data);
+	__host__ __device__ void operator *= (const double data);
+	__host__ __device__ complex_number operator -() const { return complex_number(-real, -imag); };
+	__host__ __device__ double abs();
+	__host__ __device__ complex_number conj();
 };
 
 #endif //!defined(__COMPLEX_NUMBER_H__)

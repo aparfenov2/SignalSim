@@ -20,7 +20,7 @@
 __device__ double d_fastmath_sin_lut[FastMath::TRIG_LUT_SIZE + FastMath::TRIG_LUT_SIZE / 4];
 
 // Device-only FastRotate using constant memory
-__device__ __forceinline__ complex_number_dev FastRotateGPU(unsigned int angle_index) {
+__device__ __forceinline__ complex_number FastRotateGPU(unsigned int angle_index) {
 	// Replicate the exact same bit-shift logic as CPU version
 	unsigned int idx = angle_index >> (32 - FastMath::TRIG_LUT_DEPTH);
 	// Bounds check (should be safe due to bit masking in CPU version)
@@ -69,7 +69,7 @@ CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSyst
 	}
 
 	// Allocate GPU output buffer
-	cudaMalloc(&d_output_full, SampleNumber * sizeof(complex_number_dev));
+	cudaMalloc(&d_output_full, SampleNumber * sizeof(complex_number));
 
 	cudaMalloc(&d_data_prn, DataLength * sizeof(int));
 	cudaMemcpy(d_data_prn, PrnSequence->DataPrn, DataLength * sizeof(int), cudaMemcpyHostToDevice);
@@ -78,7 +78,6 @@ CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSyst
 		cudaMalloc(&d_pilot_prn, PilotLength * sizeof(int));
 		cudaMemcpy(d_pilot_prn, PrnSequence->PilotPrn, PilotLength * sizeof(int), cudaMemcpyHostToDevice);
 	}
-
 }
 
 CSatIfSignal::~CSatIfSignal()
@@ -101,15 +100,15 @@ void CSatIfSignal::InitState(GNSS_TIME CurTime, PSATELLITE_PARAM pSatParam, NavB
 
 // CUDA kernel: process one homogeneous segment
 __global__ void generate_gnss_segment(
-	complex_number_dev* output,
+	complex_number* output,
 	const int* __restrict__ data_prn,
 	const int* __restrict__ pilot_prn,
 	double start_chip,
 	double chip_step,
 	unsigned int start_phase,
 	int phase_step,
-	complex_number_dev data_signal,
-	complex_number_dev pilot_signal,
+	complex_number data_signal,
+	complex_number pilot_signal,
 	int data_length,
 	int pilot_length,
 	unsigned int prn_attr,
@@ -130,7 +129,7 @@ __global__ void generate_gnss_segment(
 	// Data PRN
 	int data_chip = chip_count % data_length;
 	if (is_boc || is_l2c) data_chip >>= 1;
-	complex_number_dev prn_val = data_prn[data_chip] ? -data_signal : data_signal;
+	complex_number prn_val = data_prn[data_chip] ? -data_signal : data_signal;
 
 	// Pilot PRN (if exists)
 	if (pilot_prn) {
@@ -154,10 +153,10 @@ __global__ void generate_gnss_segment(
 
 	// Carrier rotation
 	unsigned int phase = start_phase + tid * phase_step;
-	complex_number_dev rot = FastRotateGPU(phase);
+	complex_number rot = FastRotateGPU(phase);
 
 	// Final sample
-	complex_number_dev result = prn_val * rot;
+	complex_number result = prn_val * rot;
 	result.real *= amp;
 	result.imag *= amp;
 
@@ -166,7 +165,7 @@ __global__ void generate_gnss_segment(
 
 void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
 {
-	int i, TransmitMsDiff;
+	int TransmitMsDiff;
 	double CurPhase, PhaseStep, CurChip, CodeDiff, CodeStep;
 	unsigned int CurIntPhase;
 	int IntPhaseStep;
@@ -232,8 +231,8 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
         unsigned int seg_start_phase = CurIntPhase + start_idx * IntPhaseStep;
 
 		// Convert host complex to device layout
-		complex_number_dev d_data_signal{ DataSignal.real, DataSignal.imag };
-		complex_number_dev d_pilot_signal{ PilotSignal.real, PilotSignal.imag };
+		complex_number d_data_signal{ DataSignal.real, DataSignal.imag };
+		complex_number d_pilot_signal{ PilotSignal.real, PilotSignal.imag };
 
 		// Launch kernel
 		const int block_size = 256;
@@ -266,13 +265,7 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
 
 	cudaStreamSynchronize(cudaStreamPerThread);
 	// Copy full result back
-	std::vector<complex_number_dev> h_output(SampleNumber);
-	cudaMemcpy(h_output.data(), d_output_full, SampleNumber * sizeof(complex_number_dev), cudaMemcpyDeviceToHost);
-    // Convert to host complex_number format
-    for (int i = 0; i < SampleNumber; ++i) {
-        SampleArray[i].real = h_output[i].real;
-        SampleArray[i].imag = h_output[i].imag;
-    }
+	cudaMemcpy(SampleArray, d_output_full, SampleNumber * sizeof(complex_number), cudaMemcpyDeviceToHost);
 }
 
 complex_number CSatIfSignal::GetPrnValue(double& CurChip, double CodeStep)

@@ -121,6 +121,7 @@
     <CudaCompile>
       <CodeGeneration>compute_120,sm_120</CodeGeneration>
       <AdditionalOptions>--default-stream per-thread %(AdditionalOptions)</AdditionalOptions>
+      <GenerateRelocatableDeviceCode>true</GenerateRelocatableDeviceCode>
     </CudaCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -131,8 +132,8 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>..\inc</AdditionalIncludeDirectories>
-      <OpenMPSupport>false</OpenMPSupport>
+      <AdditionalIncludeDirectories>..\inc;"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\include"</AdditionalIncludeDirectories>
+      <OpenMPSupport>true</OpenMPSupport>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -141,6 +142,10 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <Profile>true</Profile>
     </Link>
+    <CudaCompile>
+      <CodeGeneration>compute_120,sm_120</CodeGeneration>
+      <GenerateRelocatableDeviceCode>true</GenerateRelocatableDeviceCode>
+    </CudaCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\inc\Almanac.h" />
@@ -159,7 +164,6 @@
     <ClInclude Include="..\inc\FNavBit.h" />
     <ClInclude Include="..\inc\GNavBit.h" />
     <ClInclude Include="..\inc\GnssTime.h" />
-    <ClInclude Include="..\inc\gnss_cuda_validator.cuh" />
     <ClInclude Include="..\inc\INavBit.h" />
     <ClInclude Include="..\inc\JsonInterpreter.h" />
     <ClInclude Include="..\inc\JsonParser.h" />
@@ -184,7 +188,9 @@
     <ClCompile Include="..\src\BCNavBit.cpp" />
     <ClCompile Include="..\src\CNav2Bit.cpp" />
     <ClCompile Include="..\src\CNavBit.cpp" />
-    <ClCompile Include="..\src\ComplexNumber.cpp" />
+    <CudaCompile Include="..\src\ComplexNumber.cu">
+      <FileType>Document</FileType>
+    </CudaCompile>
     <ClCompile Include="..\src\Coordinate.cpp" />
     <ClCompile Include="..\src\D1D2NavBit.cpp" />
     <ClCompile Include="..\src\FastMath.cpp" />
@@ -204,15 +210,14 @@
     <ClCompile Include="..\src\Rinex.cpp" />
     <ClCompile Include="..\src\SatelliteParam.cpp" />
     <ClCompile Include="..\src\SatelliteSignal.cpp" />
-    <ClCompile Include="..\src\SatIfSignal.cpp" />
+    <CudaCompile Include="..\src\SatIfSignal.cu">
+      <FileType>Document</FileType>
+    </CudaCompile>
     <ClCompile Include="..\src\Trajectory.cpp" />
     <ClCompile Include="IFdataGen.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\src\MemoryCode.dat" />
-  </ItemGroup>
-  <ItemGroup>
-    <CudaCompile Include="..\src\gnss_cuda_validator.cu" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

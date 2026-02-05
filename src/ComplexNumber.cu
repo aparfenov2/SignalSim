@@ -9,44 +9,44 @@
 #include <math.h>
 #include "ComplexNumber.h"
 
-complex_number::complex_number(double real_part, double imag_part) : real(real_part), imag(imag_part)
+__host__ __device__ complex_number::complex_number(double real_part, double imag_part) : real(real_part), imag(imag_part)
 {
 }
 
-complex_number complex_number::operator + (const complex_number data) const
+__host__ __device__ complex_number complex_number::operator + (const complex_number data) const
 {
 	complex_number result = *this;
 	result += data;
 	return result;
 }
 
-void complex_number::operator += (const complex_number data)
+__host__ __device__ void complex_number::operator += (const complex_number data)
 {
 	this->real += data.real;
 	this->imag += data.imag;
 }
 
-complex_number complex_number::operator - (const complex_number data) const
+__host__ __device__ complex_number complex_number::operator - (const complex_number data) const
 {
 	complex_number result = *this;
 	result -= data;
 	return result;
 }
 
-void complex_number::operator -= (const complex_number data)
+__host__ __device__ void complex_number::operator -= (const complex_number data)
 {
 	this->real -= data.real;
 	this->imag -= data.imag;
 }
 
-complex_number complex_number::operator * (const complex_number data) const
+__host__ __device__ complex_number complex_number::operator * (const complex_number data) const
 {
 	complex_number result = *this;
 	result *= data;
 	return result;
 }
 
-void complex_number::operator *= (const complex_number data)
+__host__ __device__ void complex_number::operator *= (const complex_number data)
 {
 	complex_number temp = *this;
 
@@ -54,14 +54,14 @@ void complex_number::operator *= (const complex_number data)
 	this->imag = temp.real * data.imag + temp.imag * data.real;
 }
 
-complex_number complex_number::operator * (const double data)
+__host__ __device__ complex_number complex_number::operator * (const double data)
 {
 	complex_number result = *this;
 	result *= data;
 	return result;
 }
 
-void complex_number::operator *= (const double data)
+__host__ __device__ void complex_number::operator *= (const double data)
 {
 	complex_number temp = *this;
 
@@ -69,12 +69,12 @@ void complex_number::operator *= (const double data)
 	this->imag = temp.imag * data;
 }
 
-double complex_number::abs()
+__host__ __device__ double complex_number::abs()
 {
 	return sqrt(this->real * this->real + this->imag * this->imag);
 }
 
-complex_number complex_number::conj()
+__host__ __device__ complex_number complex_number::conj()
 {
 	return complex_number(real, -imag);
 }
