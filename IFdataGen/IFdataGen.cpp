@@ -15,7 +15,6 @@
 #include "FastMath.h"
 
 #include <cuda_runtime.h>
-#include <gnss_cuda_validator.cuh>
 
 
 #define TOTAL_GPS_SAT 32
@@ -40,6 +39,8 @@ struct CommandArguments
 	bool ValidateOnly;
 	bool OutputTag;
 };
+
+extern void InitializeGpuLut();
 
 void UpdateSatParamList(GNSS_TIME CurTime, KINEMATIC_INFO CurPos, int ListCount, PSIGNAL_POWER PowerList, PIONO_PARAM IonoParam);
 int StepToNextMs();

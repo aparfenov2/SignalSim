@@ -10,6 +10,26 @@
 #include "PrnGenerate.h"
 #include "NavBit.h"
 #include "SatelliteSignal.h"
+#include <cuda_runtime.h>
+
+// Device-compatible complex number (matches host layout)
+struct __align__(16) complex_number_dev {
+	double real;
+	double imag;
+	__device__ complex_number_dev operator*(const complex_number_dev & o) const {
+		return { real * o.real - imag * o.imag, real * o.imag + imag * o.real };
+	}
+	__device__ complex_number_dev operator*(double s) const {
+		return { real * s, imag * s };
+	}
+	__device__ complex_number_dev operator+(const complex_number_dev & o) const {
+		return { real + o.real, imag + o.imag };
+	}
+	__device__ complex_number_dev operator-() const {
+		return { -real, -imag };
+	}
+};
+
 
 class CSatIfSignal
 {
@@ -33,6 +53,9 @@ private:
 	double StartCarrierPhase, EndCarrierPhase;
 	GNSS_TIME StartTransmitTime, EndTransmitTime, SignalTime;
 	complex_number DataSignal, PilotSignal;
+	complex_number_dev* d_output_full = nullptr;
+	int* d_data_prn = nullptr;
+	int* d_pilot_prn = nullptr;
 
 	complex_number GetPrnValue(double &CurChip, double CodeStep);
 	complex_number GetRotateValue(double & CurPhase, double PhaseStep);

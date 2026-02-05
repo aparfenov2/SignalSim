@@ -14,8 +14,45 @@
 #include <string>
 #include <iostream>
 #include <vector>
-#include <cuda_runtime.h>
-#include <gnss_cuda_validator.cuh>
+
+
+// Mirror the LUT structure from FastMath
+__device__ double d_fastmath_sin_lut[FastMath::TRIG_LUT_SIZE + FastMath::TRIG_LUT_SIZE / 4];
+
+// Device-only FastRotate using constant memory
+__device__ __forceinline__ complex_number_dev FastRotateGPU(unsigned int angle_index) {
+	// Replicate the exact same bit-shift logic as CPU version
+	unsigned int idx = angle_index >> (32 - FastMath::TRIG_LUT_DEPTH);
+	// Bounds check (should be safe due to bit masking in CPU version)
+	idx &= (FastMath::TRIG_LUT_SIZE - 1);
+
+	double cos_val = d_fastmath_sin_lut[idx + FastMath::TRIG_LUT_SIZE / 4];
+	double sin_val = d_fastmath_sin_lut[idx];
+	return { cos_val, sin_val };
+}
+
+// Host function to initialize GPU LUT (call once before kernel launches)
+void InitializeGpuLut() {
+	static bool gpu_lut_initialized = false;
+	if (!gpu_lut_initialized) {
+		// Get pointer to CPU LUT (requires exposing it - see note below)
+		// Since we can't modify FastMath, we'll reconstruct the LUT
+		double* h_lut = new double[FastMath::TRIG_LUT_SIZE + FastMath::TRIG_LUT_SIZE / 4];
+		for (int i = 0; i < FastMath::TRIG_LUT_SIZE + FastMath::TRIG_LUT_SIZE / 4; i++) {
+			double angle = (PI2 * i) / FastMath::TRIG_LUT_SIZE;
+			h_lut[i] = sin(angle);
+		}
+
+		// Copy to GPU constant memory
+		cudaMemcpyToSymbol(
+			d_fastmath_sin_lut,
+			h_lut,
+			sizeof(double) * (FastMath::TRIG_LUT_SIZE + FastMath::TRIG_LUT_SIZE / 4)
+		);
+		delete[] h_lut;
+		gpu_lut_initialized = true;
+	}
+}
 
 CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSystem, int SatSignalIndex, unsigned char SatId) : SampleNumber(MsSampleNumber), IfFreq(SatIfFreq), System(SatSystem), SignalIndex(SatSignalIndex), Svid((int)SatId)
 {
@@ -30,6 +67,18 @@ CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSyst
 		DataLength = PrnSequence->Attribute->DataPeriod * PrnSequence->Attribute->ChipRate;
 		PilotLength = PrnSequence->Attribute->PilotPeriod * PrnSequence->Attribute->ChipRate;
 	}
+
+	// Allocate GPU output buffer
+	cudaMalloc(&d_output_full, SampleNumber * sizeof(complex_number_dev));
+
+	cudaMalloc(&d_data_prn, DataLength * sizeof(int));
+	cudaMemcpy(d_data_prn, PrnSequence->DataPrn, DataLength * sizeof(int), cudaMemcpyHostToDevice);
+
+	if (PrnSequence->PilotPrn && PilotLength > 0) {
+		cudaMalloc(&d_pilot_prn, PilotLength * sizeof(int));
+		cudaMemcpy(d_pilot_prn, PrnSequence->PilotPrn, PilotLength * sizeof(int), cudaMemcpyHostToDevice);
+	}
+
 }
 
 CSatIfSignal::~CSatIfSignal()
@@ -48,6 +97,71 @@ void CSatIfSignal::InitState(GNSS_TIME CurTime, PSATELLITE_PARAM pSatParam, NavB
 	StartCarrierPhase = GetCarrierPhase(SatParam, SignalIndex);
 	SignalTime = StartTransmitTime = GetTransmitTime(CurTime, GetTravelTime(SatParam, SignalIndex));
 	SatelliteSignal.GetSatelliteSignal(SignalTime, DataSignal, PilotSignal);
+}
+
+// CUDA kernel: process one homogeneous segment
+__global__ void generate_gnss_segment(
+	complex_number_dev* output,
+	const int* __restrict__ data_prn,
+	const int* __restrict__ pilot_prn,
+	double start_chip,
+	double chip_step,
+	unsigned int start_phase,
+	int phase_step,
+	complex_number_dev data_signal,
+	complex_number_dev pilot_signal,
+	int data_length,
+	int pilot_length,
+	unsigned int prn_attr,
+	int segment_start_idx,
+	int segment_len,
+	double amp
+) {
+	int tid = blockIdx.x * blockDim.x + threadIdx.x;
+	if (tid >= segment_len) return;
+
+	int global_idx = segment_start_idx + tid;
+	double chip = start_chip + tid * chip_step;
+	int chip_count = static_cast<int>(chip);
+
+	int is_boc = prn_attr & PRN_ATTRIBUTE_BOC;
+	int is_l2c = prn_attr & PRN_ATTRIBUTE_TMD;
+
+	// Data PRN
+	int data_chip = chip_count % data_length;
+	if (is_boc || is_l2c) data_chip >>= 1;
+	complex_number_dev prn_val = data_prn[data_chip] ? -data_signal : data_signal;
+
+	// Pilot PRN (if exists)
+	if (pilot_prn) {
+		int pilot_chip = chip_count % pilot_length;
+		if (is_boc || is_l2c) pilot_chip >>= 1;
+
+		if (is_l2c && (chip_count & 1)) {
+			// L2CL replaces data channel
+			prn_val = pilot_prn[pilot_chip] ? -pilot_signal : pilot_signal;
+		}
+		else {
+			prn_val = prn_val + (pilot_prn[pilot_chip] ? -pilot_signal : pilot_signal);
+		}
+	}
+
+	// BOC sign flip on odd chips
+	if (is_boc && (chip_count & 1)) {
+		prn_val.real = -prn_val.real;
+		prn_val.imag = -prn_val.imag;
+	}
+
+	// Carrier rotation
+	unsigned int phase = start_phase + tid * phase_step;
+	complex_number_dev rot = FastRotateGPU(phase);
+
+	// Final sample
+	complex_number_dev result = prn_val * rot;
+	result.real *= amp;
+	result.imag *= amp;
+
+	output[global_idx] = result;
 }
 
 void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
@@ -88,13 +202,6 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
 	CurChip = (StartTransmitTime.MilliSeconds % CodeAttribute->PilotPeriod + StartTransmitTime.SubMilliSeconds) * CodeAttribute->ChipRate;
 	StartTransmitTime = EndTransmitTime;
 
-    // Extract PRN arrays
-    std::vector<int> h_data_prn(PrnSequence->DataPrn, PrnSequence->DataPrn + DataLength);
-    std::vector<int> h_pilot_prn;
-    if (PrnSequence->PilotPrn && PilotLength > 0) {
-        h_pilot_prn.assign(PrnSequence->PilotPrn, PrnSequence->PilotPrn + PilotLength);
-    }
-
     // Detect segment boundaries (same logic as validator)
     std::vector<int> segment_starts;
     segment_starts.push_back(0);
@@ -110,10 +217,6 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
     }
     segment_starts.push_back(SampleNumber);
 
-    // Allocate GPU output buffer
-    complex_number_dev* d_output_full = nullptr;
-    cudaMalloc(&d_output_full, SampleNumber * sizeof(complex_number_dev));
-
     // Process each segment on GPU
     for (size_t seg = 0; seg < segment_starts.size() - 1; ++seg) {
         int start_idx = segment_starts[seg];
@@ -128,34 +231,43 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
         double seg_start_chip = CurChip + start_idx * CodeStep;
         unsigned int seg_start_phase = CurIntPhase + start_idx * IntPhaseStep;
 
-        if (!process_segment_on_gpu(
-            h_data_prn,
-            h_pilot_prn,
-            seg_start_chip,
-            CodeStep,
-            seg_start_phase,
-            IntPhaseStep,
-            DataSignal,
-            PilotSignal,
-            DataLength,
-            PilotLength,
-            CodeAttribute->Attribute,
-            start_idx,
-            seg_len,
-            Amp,
-            d_output_full
-        )) {
-            std::cerr << "GPU segment processing failed!\n";
-            cudaFree(d_output_full);
-            return;
-        }
+		// Convert host complex to device layout
+		complex_number_dev d_data_signal{ DataSignal.real, DataSignal.imag };
+		complex_number_dev d_pilot_signal{ PilotSignal.real, PilotSignal.imag };
+
+		// Launch kernel
+		const int block_size = 256;
+		int grid_size = (seg_len + block_size - 1) / block_size;
+
+		generate_gnss_segment << <grid_size, block_size >> > (
+			d_output_full,
+			d_data_prn,
+			d_pilot_prn,
+			seg_start_chip,
+			CodeStep,
+			seg_start_phase,
+			IntPhaseStep,
+			d_data_signal,
+			d_pilot_signal,
+			DataLength,
+			PilotLength,
+			CodeAttribute->Attribute,
+			start_idx,
+			seg_len,
+			Amp
+			);
+
+		cudaError_t err = cudaGetLastError();
+		if (err != cudaSuccess) {
+			std::cerr << "CUDA kernel launch failed: " << cudaGetErrorString(err) << "\n";
+			return;
+		}
     }
 
-    // Copy full result back
-    std::vector<complex_number_dev> h_output(SampleNumber);
-    cudaMemcpy(h_output.data(), d_output_full, SampleNumber * sizeof(complex_number_dev), cudaMemcpyDeviceToHost);
-    cudaFree(d_output_full);
-
+	cudaStreamSynchronize(cudaStreamPerThread);
+	// Copy full result back
+	std::vector<complex_number_dev> h_output(SampleNumber);
+	cudaMemcpy(h_output.data(), d_output_full, SampleNumber * sizeof(complex_number_dev), cudaMemcpyDeviceToHost);
     // Convert to host complex_number format
     for (int i = 0; i < SampleNumber; ++i) {
         SampleArray[i].real = h_output[i].real;
