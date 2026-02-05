@@ -66,16 +66,27 @@ CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSyst
 		DataLength = PrnSequence->Attribute->DataPeriod * PrnSequence->Attribute->ChipRate;
 		PilotLength = PrnSequence->Attribute->PilotPeriod * PrnSequence->Attribute->ChipRate;
 	}
+	int IsBoc = (PrnSequence->Attribute->Attribute) & PRN_ATTRIBUTE_BOC;
+	int IsL2C = (PrnSequence->Attribute->Attribute) & PRN_ATTRIBUTE_TMD;
 
 	// Allocate GPU output buffer
 	cudaMalloc(&SampleArray, SampleNumber * sizeof(complex_number));
-
 	cudaMalloc(&d_data_prn, DataLength * sizeof(int));
-	cudaMemcpy(d_data_prn, PrnSequence->DataPrn, DataLength * sizeof(int), cudaMemcpyHostToDevice);
+
+	if (IsBoc || IsL2C) {
+		cudaMemcpy(d_data_prn, PrnSequence->DataPrn, (DataLength >> 1) * sizeof(int), cudaMemcpyHostToDevice);
+	} else {
+		cudaMemcpy(d_data_prn, PrnSequence->DataPrn, DataLength * sizeof(int), cudaMemcpyHostToDevice);
+	}
 
 	if (PrnSequence->PilotPrn && PilotLength > 0) {
 		cudaMalloc(&d_pilot_prn, PilotLength * sizeof(int));
-		cudaMemcpy(d_pilot_prn, PrnSequence->PilotPrn, PilotLength * sizeof(int), cudaMemcpyHostToDevice);
+
+		if (IsBoc || IsL2C) {
+			cudaMemcpy(d_pilot_prn, PrnSequence->PilotPrn, (PilotLength >> 1) * sizeof(int), cudaMemcpyHostToDevice);
+		} else {
+			cudaMemcpy(d_pilot_prn, PrnSequence->PilotPrn, PilotLength * sizeof(int), cudaMemcpyHostToDevice);
+		}
 	}
 }
 
