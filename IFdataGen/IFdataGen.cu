@@ -15,6 +15,7 @@
 #include "FastMath.h"
 
 #include <cuda_runtime.h>
+#include <curand_kernel.h>
 
 
 #define TOTAL_GPS_SAT 32
@@ -41,6 +42,68 @@ struct CommandArguments
 };
 
 extern void InitializeGpuLut();
+
+#define gpuErrchk(ans) { gpuAssert((ans), __FILE__, __LINE__); }
+inline void gpuAssert(cudaError_t code, const char* file, int line, bool abort = true)
+{
+	if (code != cudaSuccess)
+	{
+		fprintf(stderr, "GPUassert: %s %s %d\n", cudaGetErrorString(code), file, line);
+		if (abort) exit(code);
+	}
+}
+
+// RNG state initialization kernel
+__global__ void setup_rng_states(curandState* states, unsigned long long seed) {
+	int idx = threadIdx.x + blockIdx.x * blockDim.x;
+	curand_init(seed, idx, 0, &states[idx]);
+}
+
+// Gaussian noise generation kernel (Marsaglia Polar not used - cuRAND handles it optimally)
+__global__ void generate_noise_kernel(
+	curandState* states,
+	complex_number* output,
+	int n,
+	float sigma
+) {
+	int idx = threadIdx.x + blockIdx.x * blockDim.x;
+	if (idx >= n) return;
+
+	// Each thread gets its own RNG state
+	curandState local_state = states[idx];
+
+	// Generate two independent N(0,1) samples
+	float real = curand_normal(&local_state) * sigma;
+	float imag = curand_normal(&local_state) * sigma;
+
+	output[idx] = complex_number(real, imag);
+
+	// Save updated state back to global memory
+	states[idx] = local_state;
+}
+
+
+__global__ void accumulate_channels_kernel(
+	complex_number* noise_array,          // Output: [SampleFreq]
+	complex_number** sample_arrays,       // Input: [TotalChannelNumber][SampleFreq]
+	int total_channels,
+	int sample_freq
+) {
+	int j = blockIdx.x * blockDim.x + threadIdx.x;  // Sample index
+
+	if (j >= sample_freq) return;
+
+	complex_number sum = noise_array[j];  // Start with existing noise value
+
+	// Accumulate across all channels for this sample index
+	for (int i = 0; i < total_channels; i++) {
+		sum.real += sample_arrays[i][j].real;
+		sum.imag += sample_arrays[i][j].imag;
+	}
+
+	noise_array[j] = sum;
+}
+
 
 void UpdateSatParamList(GNSS_TIME CurTime, KINEMATIC_INFO CurPos, int ListCount, PSIGNAL_POWER PowerList, PIONO_PARAM IonoParam);
 int StepToNextMs();
@@ -590,7 +653,42 @@ int main(int argc, char* argv[])
 		return 0;
 	}
 
-	NoiseArray = new complex_number[OutputParam.SampleFreq];
+	NoiseArray = nullptr;
+	err = cudaMallocManaged(&NoiseArray, sizeof(complex_number) * OutputParam.SampleFreq);
+	gpuErrchk(err);
+
+	// Allocate RNG states
+	curandState* d_states;
+	err = cudaMalloc(&d_states, OutputParam.SampleFreq * sizeof(curandState));
+	gpuErrchk(err);
+
+	// Setup RNG states
+	int threads = 256;
+	int blocks = (OutputParam.SampleFreq + threads - 1) / threads;
+	unsigned long long seed = 1234ULL;
+	setup_rng_states << <blocks, threads >> > (d_states, seed);
+	gpuErrchk(cudaGetLastError());
+
+	// Setup accumulation kernel
+	
+	// Extract device pointers from host objects into a device array
+	complex_number** d_sample_arrays;
+	cudaMalloc(&d_sample_arrays, TotalChannelNumber * sizeof(complex_number*));
+
+	// Build host-side pointer array
+	complex_number** h_sample_arrays = new complex_number * [TotalChannelNumber];
+	for (int i = 0; i < TotalChannelNumber; i++) {
+		h_sample_arrays[i] = SatIfSignal[i]->SampleArray;  // Already on device
+	}
+
+	// Copy pointer array to device
+	cudaMemcpy(d_sample_arrays, h_sample_arrays,
+		TotalChannelNumber * sizeof(complex_number*),
+		cudaMemcpyHostToDevice);
+
+	delete[] h_sample_arrays;
+
+
 	QuantArray = new unsigned char[OutputParam.SampleFreq * 4];
 
 	// Calculate total data size and setup progress tracking
@@ -602,14 +700,20 @@ int main(int argc, char* argv[])
 	fflush(stdout);
 	
 	auto start_time = std::chrono::high_resolution_clock::now();
-	
+
+
 	while (!StepToNextMs())
 	{
 		exec_cycle ++;
 		// generate white noise
-		for (i = 0; i < OutputParam.SampleFreq; i ++)
-			NoiseArray[i] = GenerateNoise(1.0);
-		
+
+		//for (i = 0; i < OutputParam.SampleFreq; i ++)
+		//	NoiseArray[i] = GenerateNoise(1.0);
+
+		generate_noise_kernel << <blocks, threads >> > (d_states, NoiseArray, OutputParam.SampleFreq, 1.0);
+		err = cudaGetLastError();
+		gpuErrchk(err);
+
 		// Use parallel or serial processing based on command line flag
 		if (Arguments.MultiThread)
 		{
@@ -634,13 +738,28 @@ int main(int argc, char* argv[])
 
 		}
 
-		// Sequential accumulation to avoid race conditions (Dont nest this loop, causes issues with OpenMP)
-		for (i = 0; i < TotalChannelNumber; i++)
-		{
-			for (j = 0; j < OutputParam.SampleFreq; j++)
-				NoiseArray[j] += SatIfSignal[i]->SampleArray[j];
-		}
+		cudaDeviceSynchronize();
 
+
+		// Sequential accumulation to avoid race conditions (Dont nest this loop, causes issues with OpenMP)
+		//for (i = 0; i < TotalChannelNumber; i++)
+		//{
+		//	for (j = 0; j < OutputParam.SampleFreq; j++)
+		//		NoiseArray[j] += SatIfSignal[i]->SampleArray[j];
+		//}
+
+		accumulate_channels_kernel << <blocks, threads >> > (
+			NoiseArray,          // Already on device
+			d_sample_arrays,     // Device array of device pointers
+			TotalChannelNumber,
+			OutputParam.SampleFreq
+			);
+
+		// Check for errors
+		err = cudaGetLastError();
+		gpuErrchk(err);
+
+		cudaDeviceSynchronize();
 		
 		if (OutputParam.Format == OutputFormatIQ2) 
 		{
@@ -784,7 +903,7 @@ int main(int argc, char* argv[])
 		if (SatIfSignal[i]) delete SatIfSignal[i];
 	for (i = 0; i < static_cast<int>(sizeof(NavBitArray) / sizeof(NavBitArray[0])); ++i)
 		delete NavBitArray[i];
-	delete[] NoiseArray;
+	cudaFree(NoiseArray);
 	delete[] QuantArray;
 	fclose(IfFile);
 

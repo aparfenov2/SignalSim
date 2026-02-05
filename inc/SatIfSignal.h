@@ -22,7 +22,7 @@ public:
 	~CSatIfSignal();
 	void InitState(GNSS_TIME CurTime, PSATELLITE_PARAM pSatParam, NavBit* pNavData);
 	void GetIfSample(GNSS_TIME CurTime);
-	complex_number *SampleArray;
+	complex_number *SampleArray = nullptr;
 
 private:
 	int SampleNumber;	// sample number within 1ms
@@ -37,7 +37,6 @@ private:
 	double StartCarrierPhase, EndCarrierPhase;
 	GNSS_TIME StartTransmitTime, EndTransmitTime, SignalTime;
 	complex_number DataSignal, PilotSignal;
-	complex_number* d_output_full = nullptr;
 	int* d_data_prn = nullptr;
 	int* d_pilot_prn = nullptr;
 

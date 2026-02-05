@@ -214,7 +214,9 @@
       <FileType>Document</FileType>
     </CudaCompile>
     <ClCompile Include="..\src\Trajectory.cpp" />
-    <ClCompile Include="IFdataGen.cpp" />
+    <CudaCompile Include="IFdataGen.cu">
+      <FileType>Document</FileType>
+    </CudaCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\src\MemoryCode.dat" />

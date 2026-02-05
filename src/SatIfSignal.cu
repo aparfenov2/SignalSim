@@ -56,7 +56,6 @@ void InitializeGpuLut() {
 
 CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSystem, int SatSignalIndex, unsigned char SatId) : SampleNumber(MsSampleNumber), IfFreq(SatIfFreq), System(SatSystem), SignalIndex(SatSignalIndex), Svid((int)SatId)
 {
-	SampleArray = new complex_number[SampleNumber];
 	PrnSequence = new PrnGenerate(System, SignalIndex, Svid);
 	SatParam = NULL;
 
@@ -69,7 +68,7 @@ CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSyst
 	}
 
 	// Allocate GPU output buffer
-	cudaMalloc(&d_output_full, SampleNumber * sizeof(complex_number));
+	cudaMalloc(&SampleArray, SampleNumber * sizeof(complex_number));
 
 	cudaMalloc(&d_data_prn, DataLength * sizeof(int));
 	cudaMemcpy(d_data_prn, PrnSequence->DataPrn, DataLength * sizeof(int), cudaMemcpyHostToDevice);
@@ -82,7 +81,11 @@ CSatIfSignal::CSatIfSignal(int MsSampleNumber, int SatIfFreq, GnssSystem SatSyst
 
 CSatIfSignal::~CSatIfSignal()
 {
-	delete[] SampleArray;
+	cudaFree(SampleArray);
+	cudaFree(d_data_prn);
+	if (PrnSequence->PilotPrn && PilotLength > 0) {
+		cudaFree(d_pilot_prn);
+	}
 	SampleArray = NULL;
 	delete PrnSequence;
 	PrnSequence = NULL;
@@ -239,7 +242,7 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
 		int grid_size = (seg_len + block_size - 1) / block_size;
 
 		generate_gnss_segment << <grid_size, block_size >> > (
-			d_output_full,
+			SampleArray,
 			d_data_prn,
 			d_pilot_prn,
 			seg_start_chip,
@@ -263,9 +266,7 @@ void CSatIfSignal::GetIfSample(GNSS_TIME CurTime)
 		}
     }
 
-	cudaStreamSynchronize(cudaStreamPerThread);
-	// Copy full result back
-	cudaMemcpy(SampleArray, d_output_full, SampleNumber * sizeof(complex_number), cudaMemcpyDeviceToHost);
+	// cudaStreamSynchronize(cudaStreamPerThread);
 }
 
 complex_number CSatIfSignal::GetPrnValue(double& CurChip, double CodeStep)
